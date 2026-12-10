@@ -75,3 +75,341 @@
     .sheet-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
     .sheet-title { font-size: 17px; font-weight: 700; color: #111; line-height: 1.3; }
     .close-btn { border: none; background: #f1f3f5; width: 28px; height: 28px; border-radius: 50%; font-size: 15px; cursor: pointer; color: #555; flex-shrink: 0; }
+
+    .badges { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+    .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
+    .badge-cat { background: #eef2ff; color: #3b5bdb; }
+    .badge-open { background: #e6f4ea; color: #137333; }
+    .badge-closed { background: #f1f3f5; color: #666; }
+    .badge-warn { background: #fce8e6; color: #c5221f; }
+
+    .sheet-info { font-size: 13px; color: #444; line-height: 1.5; margin-bottom: 12px; max-height: 180px; overflow-y: auto; }
+    .sheet-memo { background: #f8f9fa; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: #333; margin-top: 6px; }
+
+    .action-row { display: flex; gap: 8px; }
+    .action-btn {
+      flex: 1; text-align: center; text-decoration: none;
+      padding: 10px 0; border-radius: 10px; font-size: 13px; font-weight: 700;
+    }
+    .btn-call { background: #1a73e8; color: #fff; }
+    .btn-kakao { background: #fee500; color: #191919; }
+    .btn-naver { background: #03c75a; color: #fff; }
+
+    /* 커스텀 마커 핀 */
+    .pin {
+      padding: 4px 8px; border-radius: 12px; color: #fff; font-size: 11px; font-weight: 700;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.28); border: 1.5px solid #fff;
+      white-space: nowrap; cursor: pointer; transform: translateY(-50%);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 상단 메뉴 -->
+  <div class="top-bar">
+    <div class="category-scroll" id="categoryBar">
+      <button class="chip active" data-cat="all">전체</button>
+      <button class="chip" data-cat="er">🚨 실시간 응급실</button>
+      <button class="chip" data-cat="달빛">🌙 달빛어린이병원</button>
+      <button class="chip" data-cat="소아정형">🦴 소아정형·골절</button>
+      <button class="chip" data-cat="열상봉합">🩹 열상·안면봉합</button>
+      <button class="chip" data-cat="화상">🔥 소아 화상</button>
+      <button class="chip" data-cat="소아과">👶 주말·입소문 소아과</button>
+    </div>
+    <div class="sub-bar">
+      <button class="toggle-btn" id="openOnlyBtn">🟢 지금 진료중만</button>
+      <span class="status-text" id="statusText">데이터 불러오는 중...</span>
+    </div>
+  </div>
+
+  <!-- 지도 -->
+  <div id="map"></div>
+  <button class="my-loc-btn" id="myLocBtn" title="내 위치">📍</button>
+
+  <!-- 하단 상세 카드 -->
+  <div class="bottom-sheet" id="bottomSheet">
+    <div class="sheet-header">
+      <div class="sheet-title" id="sheetTitle">병원명</div>
+      <button class="close-btn" id="closeSheet">✕</button>
+    </div>
+    <div class="badges" id="sheetBadges"></div>
+    <div class="sheet-info" id="sheetInfo"></div>
+    <div class="action-row" id="sheetActions"></div>
+  </div>
+
+  <script>
+    // =========================================================
+    // [구글 시트 연동] 나중에 CSV 주소를 여기 따옴표 안에 넣으세요!
+    const SHEET_CSV_URL = '';
+    // =========================================================
+
+    const CATEGORY_COLORS = {
+      'er_ok': '#1a73e8',     // 응급실 여유 (파랑)
+      'er_busy': '#d93025',   // 응급실 혼잡 (빨강)
+      '달빛': '#f59f00',      // 달빛어린이병원 (노랑)
+      '소아정형': '#7950f2',  // 소아정형·골절 (보라)
+      '열상봉합': '#0ca678',  // 열상·안면봉합 (민트)
+      '화상': '#fd7e14',      // 소아 화상 (주황)
+      '소아과': '#2b8a3e'     // 주말·입소문 소아과 (초록)
+    };
+
+    // 시트 연결 전 UI 테스트용 기본 샘플 병원 3곳
+    const SAMPLE_HOSPITALS = [
+      {
+        name: '매듭병원', category: '소아정형', region: '경기 수원',
+        address: '경기 수원시 영통구 태장로 68', lat: 37.2435, lng: 127.0566,
+        phone: '1800-9909', weekday: '00:00-24:00', weekend: '00:00-24:00',
+        memo: '24시 응급실 운영, 소아정형외과 전문의 진료 (골절·팔빠짐 유명)'
+      },
+      {
+        name: '서울마더스성형외과', category: '열상봉합', region: '서울 서초',
+        address: '서울 서초구 신반포로 195', lat: 37.5063, lng: 127.0052,
+        phone: '02-595-0075', weekday: '09:30-18:30', weekend: '09:30-15:00',
+        memo: '유아 안면 열상(이마·턱 찢어짐) 흉터 최소화 봉합으로 입소문'
+      },
+      {
+        name: '한강수병원', category: '화상', region: '서울 영등포',
+        address: '서울 영등포구 영등포로 83', lat: 37.5208, lng: 126.8967,
+        phone: '02-2633-7575', weekday: '00:00-24:00', weekend: '00:00-24:00',
+        memo: '24시간 소아 화상 응급 처치 및 흉터 치료 전문'
+      }
+    ];
+
+    let map, geocoder;
+    let allItems = [];
+    let overlays = [];
+    let currentCat = 'all';
+    let openOnly = false;
+
+    // 병원명 축약 (지도 핀 겹침 방지)
+    function shortenName(name) {
+      return name
+        .replace(/^\(의\)|^의료법인|^학교법인|^사회복지법인|^재단법인/g, '')
+        .replace(/^[가-힣]+의료재단/g, '')
+        .replace(/국민건강보험공단|근로복지공단|의과대학부속|의과대학/g, '')
+        .replace(/대학교/g, '대')
+        .replace(/종합병원|병원|의료원/g, '')
+        .trim() || name;
+    }
+
+    // 1. 지도 초기화 (기본 중심: 군포/안양권)
+    function initMap() {
+      const container = document.getElementById('map');
+      map = new kakao.maps.Map(container, {
+        center: new kakao.maps.LatLng(37.3616, 126.9352),
+        level: 8
+      });
+      geocoder = new kakao.maps.services.Geocoder();
+      kakao.maps.event.addListener(map, 'click', closeSheet);
+    }
+
+    // 2. 현재 시각 기준 진료중 여부 판별
+    function checkIsOpen(weekdayStr, weekendStr) {
+      const now = new Date();
+      const day = now.getDay(); // 0:일, 6:토
+      const timeStr = (day === 0 || day === 6) ? weekendStr : weekdayStr;
+      if (!timeStr || timeStr === '-' || timeStr === '휴무') return false;
+      if (timeStr.includes('24:00') || timeStr.includes('24시')) return true;
+
+      const match = timeStr.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+      if (!match) return true;
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const startMin = parseInt(match[1]) * 60 + parseInt(match[2]);
+      const endMin = parseInt(match[3]) * 60 + parseInt(match[4]);
+      return curMin >= startMin && curMin <= endMin;
+    }
+
+    // 3. 공공데이터 실시간 응급실 불러오기 (erBeds, pedBeds, address, warnings 반영)
+    async function loadERData() {
+      try {
+        const res = await fetch('/api/emergency');
+        const data = await res.json();
+        if (!data.items) return [];
+        return data.items.map(item => {
+          const beds = Number(item.erBeds ?? item.hvec ?? item.beds ?? 0);
+          const pedBeds = Number(item.pedBeds ?? 0);
+          const warnings = Array.isArray(item.warnings) ? item.warnings.filter(Boolean) : [];
+          let memoText = beds > 0
+            ? `실시간 응급실 가용 병상: ${beds}개`
+            : '현재 응급실 병상 여유 없음 (전화 확인 필수)';
+          if (pedBeds > 0) memoText += ` / 소아응급 병상: ${pedBeds}개`;
+
+          return {
+            name: item.name || item.dutyName || '응급실',
+            category: 'er',
+            lat: Number(item.lat || item.wgs84Lat),
+            lng: Number(item.lng || item.wgs84Lon),
+            address: item.address || item.dutyAddr || '',
+            phone: item.phone || item.dutyTel3 || '',
+            beds: beds,
+            pedBeds: pedBeds,
+            msg: warnings.join('\n'),
+            isOpen: true,
+            memo: memoText
+          };
+        }).filter(x => x.lat && x.lng);
+      } catch (e) {
+        console.error('ER API 오류:', e);
+        return [];
+      }
+    }
+
+    // 4. 구글 시트 CSV 파싱 (URL 입력 시 자동 작동)
+    async function loadSheetData() {
+      if (!SHEET_CSV_URL) {
+        return SAMPLE_HOSPITALS.map(h => ({
+          ...h,
+          isOpen: checkIsOpen(h.weekday, h.weekend)
+        }));
+      }
+      try {
+        const res = await fetch(SHEET_CSV_URL);
+        const text = await res.text();
+        const rows = text.split(/\r?\n/).filter(r => r.trim());
+        const headers = rows[0].split(',').map(h => h.trim());
+        const list = [];
+
+        for (let i = 1; i < rows.length; i++) {
+          const cols = rows[i].split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(c => c.replace(/^"|"$/g, '').trim());
+          const obj = {};
+          headers.forEach((h, idx) => obj[h] = cols[idx] || '');
+          if (!obj.name) continue;
+          obj.isOpen = checkIsOpen(obj.weekday, obj.weekend);
+          list.push(obj);
+        }
+
+        for (const item of list) {
+          if (item.lat && item.lng) {
+            item.lat = Number(item.lat);
+            item.lng = Number(item.lng);
+          } else if (item.address) {
+            await new Promise(resolve => {
+              geocoder.addressSearch(item.address, (result, status) => {
+                if (status === kakao.maps.services.Status.OK) {
+                  item.lat = Number(result[0].y);
+                  item.lng = Number(result[0].x);
+                }
+                resolve();
+              });
+            });
+          }
+        }
+        return list.filter(x => x.lat && x.lng);
+      } catch (e) {
+        console.error('시트 로드 오류:', e);
+        return [];
+      }
+    }
+
+    // 5. 마커 렌더링
+    function renderMarkers() {
+      overlays.forEach(o => o.setMap(null));
+      overlays = [];
+
+      const filtered = allItems.filter(item => {
+        if (currentCat !== 'all' && item.category !== currentCat) return false;
+        if (openOnly && !item.isOpen) return false;
+        return true;
+      });
+
+      document.getElementById('statusText').textContent = `총 ${filtered.length}곳 표시중`;
+
+      filtered.forEach(item => {
+        let color = CATEGORY_COLORS[item.category] || '#333';
+        let label = item.name;
+        if (item.category === 'er') {
+          color = item.beds > 0 ? CATEGORY_COLORS.er_ok : CATEGORY_COLORS.er_busy;
+          label = `${shortenName(item.name)} (${item.beds})`;
+        }
+
+        const el = document.createElement('div');
+        el.className = 'pin';
+        el.style.backgroundColor = color;
+        el.textContent = label;
+        el.onclick = (e) => {
+          e.stopPropagation();
+          openSheet(item);
+        };
+
+        const overlay = new kakao.maps.CustomOverlay({
+          position: new kakao.maps.LatLng(item.lat, item.lng),
+          content: el,
+          yAnchor: 1
+        });
+        overlay.setMap(map);
+        overlays.push(overlay);
+      });
+    }
+
+    // 6. 하단 상세 카드 열기/닫기
+    function openSheet(item) {
+      document.getElementById('sheetTitle').textContent = item.name;
+
+      const catLabel = item.category === 'er' ? '🚨 실시간 응급실' : item.category;
+      let badgesHtml = `<span class="badge badge-cat">${catLabel}</span>`;
+      badgesHtml += item.isOpen
+        ? `<span class="badge badge-open">🟢 진료중</span>`
+        : `<span class="badge badge-closed">⚪ 진료종료</span>`;
+      if (item.msg) badgesHtml += `<span class="badge badge-warn">⚠️ 진료제한 메시지 있음</span>`;
+      document.getElementById('sheetBadges').innerHTML = badgesHtml;
+
+      let infoHtml = `<div>📍 ${item.address || '주소 정보 없음'}</div>`;
+      if (item.weekday || item.weekend) {
+        infoHtml += `<div>🕒 평일 ${item.weekday || '-'} / 주말 ${item.weekend || '-'}</div>`;
+      }
+      if (item.memo) infoHtml += `<div class="sheet-memo">💡 ${item.memo}</div>`;
+      if (item.msg) infoHtml += `<div class="sheet-memo" style="color:#c5221f; white-space:pre-line;">⚠️ ${item.msg}</div>`;
+      document.getElementById('sheetInfo').innerHTML = infoHtml;
+
+      const q = encodeURIComponent(item.name);
+      document.getElementById('sheetActions').innerHTML = `
+        ${item.phone ? `<a class="action-btn btn-call" href="tel:${item.phone}">📞 전화</a>` : ''}
+        <a class="action-btn btn-kakao" href="https://map.kakao.com/link/search/${q}" target="_blank">카카오맵</a>
+        <a class="action-btn btn-naver" href="https://map.naver.com/p/search/${q}" target="_blank">네이버지도</a>
+      `;
+
+      document.getElementById('bottomSheet').classList.add('open');
+      map.panTo(new kakao.maps.LatLng(item.lat, item.lng));
+    }
+
+    function closeSheet() {
+      document.getElementById('bottomSheet').classList.remove('open');
+    }
+
+    // 7. 이벤트 연결
+    document.getElementById('categoryBar').addEventListener('click', (e) => {
+      const btn = e.target.closest('.chip');
+      if (!btn) return;
+      document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      currentCat = btn.dataset.cat;
+      closeSheet();
+      renderMarkers();
+    });
+
+    document.getElementById('openOnlyBtn').addEventListener('click', (e) => {
+      openOnly = !openOnly;
+      e.currentTarget.classList.toggle('active', openOnly);
+      renderMarkers();
+    });
+
+    document.getElementById('closeSheet').addEventListener('click', closeSheet);
+
+    document.getElementById('myLocBtn').addEventListener('click', () => {
+      if (!navigator.geolocation) return alert('위치 기능을 지원하지 않습니다.');
+      navigator.geolocation.getCurrentPosition(pos => {
+        map.panTo(new kakao.maps.LatLng(pos.coords.latitude, pos.coords.longitude));
+        map.setLevel(6);
+      }, () => alert('위치 권한을 허용해 주세요.'));
+    });
+
+    // 실행
+    window.onload = async () => {
+      initMap();
+      const [erList, sheetList] = await Promise.all([loadERData(), loadSheetData()]);
+      allItems = [...erList, ...sheetList];
+      renderMarkers();
+    };
+  </script>
+</body>
+</html>
